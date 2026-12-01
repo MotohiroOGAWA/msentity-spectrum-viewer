@@ -985,7 +985,15 @@
       render();
     } else if (message?.type === "backend-ready") {
       loadingProgress = null;
-      if (message.dataset) {
+      if (Array.isArray(message.datasets)) {
+        datasetOptions = message.datasets;
+        activeDatasetId = message.active_dataset_id || datasetOptions[0]?.id || "";
+        if (!activeDatasetId) {
+          render();
+          return;
+        }
+        datasetPages.set(activeDatasetId, 0);
+      } else if (message.dataset) {
         datasetOptions = [message.dataset];
         activeDatasetId = message.dataset.id;
         datasetPages.set(activeDatasetId, 0);

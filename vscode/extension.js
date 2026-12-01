@@ -215,7 +215,6 @@ class MSEntityViewerProvider {
     const webview = webviewPanel.webview;
     const uiDir = resourceDir(this.context, "ui");
     webview.options = { enableScripts: true, localResourceRoots: [vscode.Uri.file(uiDir)] };
-    webview.html = getDatasetWebviewHtml(webview, uiDir, document.uri, isSimilarity);
 
     const pageSize = configuredPageSize();
     const loadOptions = document.loadOptions || configuredLoadOptions();
@@ -235,17 +234,28 @@ class MSEntityViewerProvider {
     // until then backend messages are held so that none is lost.
     let webviewReady = false;
     const held = [];
+    let backendReady;
+    let capabilities;
+    let startupStatus;
+    const datasets = new Map();
+    let activeDatasetId;
     const send = (message) => {
       if (disposed) return;
+      if (!backendReady && ["loading-progress", "error"].includes(message.type)) startupStatus = message;
       if (webviewReady) webview.postMessage(message);
       else held.push(message);
     };
     if (!executable) {
-      webview.postMessage({
-        type: "error",
-        title: "Viewer backend not found",
-        message: "msentity-viewer-backend is not part of this installation. Install the extension package for your platform."
+      const listener = webview.onDidReceiveMessage((message) => {
+        if (message?.type !== "webview-ready") return;
+        webview.postMessage({
+          type: "error",
+          title: "Viewer backend not found",
+          message: "msentity-viewer-backend is not part of this installation. Install the extension package for your platform."
+        });
       });
+      webviewPanel.onDidDispose(() => listener.dispose());
+      webview.html = getDatasetWebviewHtml(webview, uiDir, document.uri, isSimilarity);
       return;
     }
 
@@ -259,6 +269,23 @@ class MSEntityViewerProvider {
     // Datasets of the last similarity-options, which similarity-submit chooses from.
     let similarityDatasets = [];
     const onBackendMessage = (message) => {
+      if (message.type === "backend-ready") {
+        backendReady = message;
+        if (message.dataset) {
+          datasets.set(message.dataset.id, message.dataset);
+          activeDatasetId = message.dataset.id;
+        }
+      } else if (message.type === "capabilities") {
+        capabilities = message;
+      } else if (message.type === "dataset-added" && message.dataset) {
+        datasets.set(message.dataset.id, message.dataset);
+        activeDatasetId = message.dataset.id;
+      } else if (message.type === "dataset-removed") {
+        datasets.delete(message.dataset_id);
+        if (activeDatasetId === message.dataset_id) activeDatasetId = datasets.keys().next().value;
+      } else if (message.type === "dataset-page" && datasets.has(message.value?.dataset_id)) {
+        activeDatasetId = message.value.dataset_id;
+      }
       if (message.type === "column-value-counts") {
         if (disposed) return;
         if (message.error) vscode.window.showErrorMessage(`Could not count column values: ${message.error}`);
@@ -317,7 +344,8 @@ class MSEntityViewerProvider {
 
     const messageDisposable = webview.onDidReceiveMessage(async (message) => {
       switch (message?.type) {
-        case "webview-ready":
+        case "webview-ready": {
+          const reconnecting = webviewReady;
           webviewReady = true;
           if (isSimilarity) webview.postMessage({ type: "similarity-viewer-config",
             scoreColumnOrder: vscode.workspace.getConfiguration("msentitySpectrumViewer.similarity", document.uri).get("scoreColumnOrder")
@@ -327,8 +355,19 @@ class MSEntityViewerProvider {
             lockedCellCopyGesture: vscode.workspace.getConfiguration("msentitySpectrumViewer").get("lockedCellCopyGesture", "rightClick"),
             showCopyNotifications: vscode.workspace.getConfiguration("msentitySpectrumViewer").get("showCopyNotifications", true) !== false
           } } });
-          for (const pending of held.splice(0)) webview.postMessage(pending);
+          if (!reconnecting) {
+            for (const pending of held.splice(0)) webview.postMessage(pending);
+          } else if (backendReady) {
+            // Moving a tab can recreate its webview while the backend stays alive.
+            if (capabilities) webview.postMessage(capabilities);
+            webview.postMessage(isSimilarity ? backendReady : {
+              ...backendReady, datasets: [...datasets.values()], active_dataset_id: activeDatasetId
+            });
+          } else if (startupStatus) {
+            webview.postMessage(startupStatus);
+          }
           break;
+        }
         case "ready":
           writeRequest({ type: "page", page: 0, dataset_id: message.datasetId,
             ...configuredStructureOptions() });
@@ -634,6 +673,7 @@ class MSEntityViewerProvider {
         fs.promises.rm(directory, { recursive: true, force: true }).catch(error => outputChannel?.appendLine(`Dropped dataset cleanup: ${error.message}`));
       }
     });
+    webview.html = getDatasetWebviewHtml(webview, uiDir, document.uri, isSimilarity);
   }
 
   // RDKit (WebAssembly, in a worker thread), shared by all viewers and started
