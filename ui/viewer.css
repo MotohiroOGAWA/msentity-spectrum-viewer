@@ -124,7 +124,10 @@ button:disabled { cursor: default; opacity: .5; }
 .structure-preview .modal-close { padding: 2px 9px; font-size: 20px; }
 .structure-preview header strong { margin-right: auto; }
 .structure-zoom-controls { display: flex; align-items: center; gap: 6px; margin-right: 10px; }
-.structure-zoom-controls[hidden] { display: none; }
+.structure-zoom-controls[hidden], .structure-copy-controls[hidden] { display: none; }
+.structure-copy-controls { display: flex; align-items: center; gap: 6px; margin-right: 10px; padding-left: 10px; border-left: 1px solid var(--border); }
+.structure-tool-button.structure-image-copy { display: inline-flex; gap: 4px; width: auto; padding: 0 8px; font-size: 11px; font-weight: 600; letter-spacing: .02em; }
+.structure-image-copy .toolbar-icon { width: 15px; height: 15px; }
 #structure-zoom-level { min-width: 44px; text-align: center; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); }
 .structure-canvas { position: relative; display: grid; height: min(420px, 60vh); min-height: 300px; place-items: center; overflow: hidden; background: white; color: #333; touch-action: none; user-select: none; }
 .structure-canvas:has(img) { cursor: grab; }
