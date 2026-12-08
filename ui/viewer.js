@@ -601,7 +601,7 @@
         </tbody></table></div>
         <div class="pagination"><div class="pagination-summary"><span>${start}–${end} of ${totalRows()}</span><span id="similarity-progress" class="similarity-progress" role="status">${calculatingSimilarity ? similarityProgressText() : ""}</span></div><div class="page-controls"><button id="prev-page" ${page() === 0 || loadingPage ? "disabled" : ""}>‹</button><span><input id="page-input" type="number" min="1" max="${pageCount()}" value="${page() + 1}" ${loadingPage ? "disabled" : ""}/> / ${pageCount()}</span><button id="next-page" ${page() >= pageCount() - 1 || loadingPage ? "disabled" : ""}>›</button></div><span>${loadingPage ? "Loading…" : `${pageSize()} rows/page`}</span></div>
         ${similarityFormMarkup()}
-        ${structurePreview ? `<div class="structure-backdrop" id="structure-backdrop"><section class="structure-preview" role="dialog" aria-modal="true" aria-labelledby="structure-title"><header><strong id="structure-title">Structure</strong><button id="close-structure" class="modal-close" aria-label="Close structure preview">×</button></header><div class="structure-canvas">${structurePreview.url ? `<img src="${esc(structurePreview.url)}" alt="Chemical structure for ${esc(structurePreview.smiles)}">` : `<span>Rendering structure…</span>`}</div><code>${esc(structurePreview.smiles)}</code></section></div>` : ""}
+        ${structurePreview ? `<div class="structure-backdrop" id="structure-backdrop"><section class="structure-preview" role="dialog" aria-modal="true" aria-labelledby="structure-title"><header><strong id="structure-title">Structure</strong><div class="structure-zoom-controls"${structurePreview.url ? "" : " hidden"}><button id="structure-zoom-out" title="Zoom out (−)" aria-label="Zoom out">−</button><span id="structure-zoom-level" aria-live="polite">${Math.round(structurePreview.view.scale * 100)}%</span><button id="structure-zoom-in" title="Zoom in (+)" aria-label="Zoom in">+</button><button id="structure-zoom-reset" title="Reset zoom and position (0, or double-click)">Reset</button></div><button id="close-structure" class="modal-close" aria-label="Close structure preview">×</button></header><div class="structure-canvas" id="structure-canvas" title="${structurePreview.url ? "Wheel to zoom, drag to move, double-click to reset" : ""}">${structurePreview.url ? `<img id="structure-image" draggable="false" style="transform: ${structureTransform()}" src="${esc(structurePreview.url)}" alt="Chemical structure for ${esc(structurePreview.smiles)}">` : `<span>Rendering structure…</span>`}</div><code>${esc(structurePreview.smiles)}</code></section></div>` : ""}
       </div>`;
 
     applyColumnWidths();
@@ -865,12 +865,13 @@
       const smiles = smilesColumn ? String(row[smilesColumn] ?? "").trim() : "";
       if (!chemistryCapabilities.structure_render || !smiles) return;
       closeStructurePreview();
-      structurePreview = { smiles, url: null };
+      structurePreview = { smiles, url: null, view: defaultStructureView() };
       render();
       vscode.postMessage({ type: "render-structure", smiles });
     }));
     document.getElementById("close-structure")?.addEventListener("click", () => { closeStructurePreview(); render(); });
     document.getElementById("structure-backdrop")?.addEventListener("click", event => { if (event.target.id === "structure-backdrop") { closeStructurePreview(); render(); } });
+    bindStructureZoom();
   }
 
   function bindSimilarityForm() {
@@ -948,6 +949,75 @@
       });
       rerender("submit-similarity-form");
     });
+  }
+
+  const STRUCTURE_MIN_SCALE = 0.2, STRUCTURE_MAX_SCALE = 20, STRUCTURE_ZOOM_STEP = 1.25;
+  function defaultStructureView() { return { scale: 1, x: 0, y: 0 }; }
+  function structureTransform() {
+    const view = structurePreview?.view || defaultStructureView();
+    return `translate(${view.x}px, ${view.y}px) scale(${view.scale})`;
+  }
+  function applyStructureView() {
+    const image = document.getElementById("structure-image");
+    if (image) image.style.transform = structureTransform();
+    const level = document.getElementById("structure-zoom-level");
+    if (level && structurePreview) level.textContent = `${Math.round(structurePreview.view.scale * 100)}%`;
+  }
+  // Zoom by `factor` keeping the canvas point (mx, my), relative to the canvas
+  // centre, fixed on screen. The image is centred in the canvas and scales
+  // around its own centre, so a point q of the image is drawn at t + s·q.
+  function zoomStructure(factor, mx = 0, my = 0) {
+    if (!structurePreview?.url) return;
+    const view = structurePreview.view;
+    const scale = Math.min(STRUCTURE_MAX_SCALE, Math.max(STRUCTURE_MIN_SCALE, view.scale * factor));
+    const ratio = scale / view.scale;
+    view.x = mx - ratio * (mx - view.x);
+    view.y = my - ratio * (my - view.y);
+    view.scale = scale;
+    applyStructureView();
+  }
+  function resetStructureView() {
+    if (!structurePreview) return;
+    structurePreview.view = defaultStructureView();
+    applyStructureView();
+  }
+  function bindStructureZoom() {
+    const canvas = document.getElementById("structure-canvas");
+    if (!canvas || !structurePreview?.url) return;
+    const centreOffset = event => {
+      const rect = canvas.getBoundingClientRect();
+      return [event.clientX - rect.left - rect.width / 2, event.clientY - rect.top - rect.height / 2];
+    };
+    canvas.addEventListener("wheel", event => {
+      event.preventDefault();
+      const [mx, my] = centreOffset(event);
+      zoomStructure(Math.exp(-event.deltaY * (event.deltaMode === 1 ? 0.05 : 0.0015)), mx, my);
+    }, { passive: false });
+    let drag = null;
+    canvas.addEventListener("pointerdown", event => {
+      if (event.button !== 0) return;
+      drag = { id: event.pointerId, x: event.clientX, y: event.clientY, viewX: structurePreview.view.x, viewY: structurePreview.view.y };
+      canvas.setPointerCapture?.(event.pointerId);
+      canvas.classList.add("dragging");
+      event.preventDefault();
+    });
+    canvas.addEventListener("pointermove", event => {
+      if (!drag || event.pointerId !== drag.id || !structurePreview) return;
+      structurePreview.view.x = drag.viewX + event.clientX - drag.x;
+      structurePreview.view.y = drag.viewY + event.clientY - drag.y;
+      applyStructureView();
+    });
+    const endDrag = event => {
+      if (!drag || event.pointerId !== drag.id) return;
+      drag = null;
+      canvas.classList.remove("dragging");
+    };
+    canvas.addEventListener("pointerup", endDrag);
+    canvas.addEventListener("pointercancel", endDrag);
+    canvas.addEventListener("dblclick", resetStructureView);
+    document.getElementById("structure-zoom-in")?.addEventListener("click", () => zoomStructure(STRUCTURE_ZOOM_STEP));
+    document.getElementById("structure-zoom-out")?.addEventListener("click", () => zoomStructure(1 / STRUCTURE_ZOOM_STEP));
+    document.getElementById("structure-zoom-reset")?.addEventListener("click", resetStructureView);
   }
 
   function closeStructurePreview() {
@@ -1106,7 +1176,7 @@
     } else if (message?.type === "structure-rendered") {
       closeStructurePreview();
       const blob = new Blob([String(message.svg || "")], { type: "image/svg+xml" });
-      structurePreview = { smiles: String(message.smiles || ""), url: URL.createObjectURL(blob) };
+      structurePreview = { smiles: String(message.smiles || ""), url: URL.createObjectURL(blob), view: defaultStructureView() };
       render();
       document.getElementById("close-structure")?.focus();
     } else if (message?.type === "structure-counts") {
@@ -1238,6 +1308,10 @@
       e.preventDefault(); similarityForm = null; render();
     } else if (e.key === "Escape" && structurePreview) {
       e.preventDefault(); closeStructurePreview(); render();
+    } else if (structurePreview?.url && !e.ctrlKey && !e.metaKey && !e.altKey && ["+", "=", "-", "0"].includes(e.key)) {
+      e.preventDefault();
+      if (e.key === "0") resetStructureView();
+      else zoomStructure(e.key === "-" ? 1 / STRUCTURE_ZOOM_STEP : STRUCTURE_ZOOM_STEP);
     } else if (e.key === "Escape" && (datasetMenuOpen || moreActionsOpen || columnMenuOpen || filterMenuOpen)) {
       const focusTarget = datasetMenuOpen ? "dataset-select" : columnMenuOpen ? "columns-button" : filterMenuOpen ? "filter-button" : "more-actions-button";
       e.preventDefault(); datasetMenuOpen = false; moreActionsOpen = false; columnMenuOpen = false; filterMenuOpen = false;
