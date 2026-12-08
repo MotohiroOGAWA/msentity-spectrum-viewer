@@ -606,7 +606,7 @@
         </tbody></table></div>
         <div class="pagination"><div class="pagination-summary"><span>${start}–${end} of ${totalRows()}</span><span id="similarity-progress" class="similarity-progress" role="status">${calculatingSimilarity ? similarityProgressText() : ""}</span></div><div class="page-controls"><button id="prev-page" ${page() === 0 || loadingPage ? "disabled" : ""}>‹</button><span><input id="page-input" type="number" min="1" max="${pageCount()}" value="${page() + 1}" ${loadingPage ? "disabled" : ""}/> / ${pageCount()}</span><button id="next-page" ${page() >= pageCount() - 1 || loadingPage ? "disabled" : ""}>›</button></div><span>${loadingPage ? "Loading…" : `${pageSize()} rows/page`}</span></div>
         ${similarityFormMarkup()}
-        ${structurePreview ? `<div class="structure-backdrop" id="structure-backdrop"><section class="structure-preview" role="dialog" aria-modal="true" aria-labelledby="structure-title"><header><strong id="structure-title">Structure</strong><div class="structure-zoom-controls"${structurePreview.url ? "" : " hidden"}><button id="structure-zoom-out" class="structure-tool-button" title="Zoom out (−)" aria-label="Zoom out">${toolbarIcon("zoomOut")}</button><span id="structure-zoom-level" aria-live="polite">${Math.round(structurePreview.view.scale * 100)}%</span><button id="structure-zoom-in" class="structure-tool-button" title="Zoom in (+)" aria-label="Zoom in">${toolbarIcon("zoomIn")}</button><button id="structure-zoom-reset" class="structure-tool-button" title="Reset zoom and position (0, or double-click)" aria-label="Reset zoom and position">${toolbarIcon("zoomReset")}</button></div><button id="close-structure" class="modal-close" aria-label="Close structure preview">×</button></header><div class="structure-canvas" id="structure-canvas" title="${structurePreview.url ? "Wheel to zoom, drag to move, double-click to reset" : ""}">${structurePreview.url ? `<img id="structure-image" draggable="false" style="transform: ${structureTransform()}" src="${esc(structurePreview.url)}" alt="Chemical structure for ${esc(structurePreview.smiles)}">` : `<span>Rendering structure…</span>`}</div><div class="structure-smiles"><code>${esc(structurePreview.smiles)}</code><button id="copy-structure-smiles" class="structure-tool-button" aria-label="Copy SMILES" title="Copy SMILES">${toolbarIcon("copy")}</button></div></section></div>` : ""}
+        ${structurePreview ? `<div class="structure-backdrop" id="structure-backdrop"><section class="structure-preview" role="dialog" aria-modal="true" aria-labelledby="structure-title"><header><strong id="structure-title">Structure</strong><div class="structure-zoom-controls"${structurePreview.url ? "" : " hidden"}><button id="structure-zoom-out" class="structure-tool-button" title="Zoom out (−)" aria-label="Zoom out">${toolbarIcon("zoomOut")}</button><span id="structure-zoom-level" aria-live="polite">${Math.round(structurePreview.view.scale * 100)}%</span><button id="structure-zoom-in" class="structure-tool-button" title="Zoom in (+)" aria-label="Zoom in">${toolbarIcon("zoomIn")}</button><button id="structure-zoom-reset" class="structure-tool-button" title="Reset zoom and position (0, or double-click)" aria-label="Reset zoom and position">${toolbarIcon("zoomReset")}</button></div><div class="structure-copy-controls"${structurePreview.url ? "" : " hidden"}><button id="copy-structure-png" class="structure-tool-button structure-image-copy" data-copy-format="png" title="Copy structure as PNG (transparent background)" aria-label="Copy structure as PNG">${toolbarIcon("copy")}<span>PNG</span></button><button id="copy-structure-svg" class="structure-tool-button structure-image-copy" data-copy-format="svg" title="Copy structure as SVG (transparent background)" aria-label="Copy structure as SVG">${toolbarIcon("copy")}<span>SVG</span></button></div><button id="close-structure" class="modal-close" aria-label="Close structure preview">×</button></header><div class="structure-canvas" id="structure-canvas" title="${structurePreview.url ? "Wheel to zoom, drag to move, double-click to reset" : ""}">${structurePreview.url ? `<img id="structure-image" draggable="false" style="transform: ${structureTransform()}" src="${esc(structurePreview.url)}" alt="Chemical structure for ${esc(structurePreview.smiles)}">` : `<span>Rendering structure…</span>`}</div><div class="structure-smiles"><code>${esc(structurePreview.smiles)}</code><button id="copy-structure-smiles" class="structure-tool-button" aria-label="Copy SMILES" title="Copy SMILES">${toolbarIcon("copy")}</button></div></section></div>` : ""}
       </div>`;
 
     applyColumnWidths();
@@ -878,6 +878,7 @@
     document.getElementById("structure-backdrop")?.addEventListener("click", event => { if (event.target.id === "structure-backdrop") { closeStructurePreview(); render(); } });
     bindStructureZoom();
     document.getElementById("copy-structure-smiles")?.addEventListener("click", copyStructureSmiles);
+    document.querySelectorAll("[data-copy-format]").forEach(el => el.addEventListener("click", () => copyStructureImage(el.dataset.copyFormat)));
   }
 
   function bindSimilarityForm() {
@@ -1026,21 +1027,93 @@
     document.getElementById("structure-zoom-reset")?.addEventListener("click", resetStructureView);
   }
 
+  // Briefly swap the button's icon to a check mark after a successful copy.
+  const copyFeedbackTimers = {}, copyButtonTitles = {};
+  function showCopied(id) {
+    const button = document.getElementById(id);
+    const icon = button?.querySelector?.(".toolbar-icon");
+    if (!button) return;
+    const restoreTitle = copyButtonTitles[id] ??= button.title;
+    if (icon) icon.outerHTML = toolbarIcon("check"); else button.innerHTML = toolbarIcon("check");
+    button.title = "Copied";
+    clearTimeout(copyFeedbackTimers[id]);
+    copyFeedbackTimers[id] = setTimeout(() => {
+      const current = document.getElementById(id);
+      if (!current) return;
+      const check = current.querySelector?.(".icon-check");
+      if (check) check.outerHTML = toolbarIcon("copy"); else current.innerHTML = toolbarIcon("copy");
+      current.title = restoreTitle;
+    }, 1500);
+  }
+
+  // RDKit draws a white <rect> over the whole canvas as the first element;
+  // dropping it gives a transparent background. The XML declaration is
+  // removed because it names a legacy encoding while the blob is UTF-8.
+  function transparentStructureSvg(svg) {
+    return String(svg)
+      .replace(/^\s*<\?xml[^>]*\?>\s*/, "")
+      .replace(/<rect\b[^>]*fill:\s*#fff(?:fff)?\b[^>]*?(?:\/>|>\s*<\/rect>)/i, "");
+  }
+
+  function structureSvgSize(svg) {
+    const attr = name => Number.parseFloat(String(svg).match(new RegExp(`<svg\\b[^>]*\\s${name}=['"]([\\d.]+)`))?.[1]);
+    return { width: attr("width") || 560, height: attr("height") || 400 };
+  }
+
+  function structurePng(svg) {
+    const { width, height } = structureSvgSize(svg);
+    const scale = 2; // high-resolution PNG for documents and slides
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml;charset=utf-8" }));
+      const picture = new Image();
+      picture.onload = () => {
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.round(width * scale); canvas.height = Math.round(height * scale);
+        canvas.getContext("2d").drawImage(picture, 0, 0, canvas.width, canvas.height);
+        URL.revokeObjectURL(url);
+        canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error("PNG image could not be created.")), "image/png");
+      };
+      picture.onerror = () => { URL.revokeObjectURL(url); reject(new Error("PNG image could not be created.")); };
+      picture.src = url;
+    });
+  }
+
+  async function copyStructureImage(format) {
+    if (!structurePreview?.svg) return;
+    const svg = transparentStructureSvg(structurePreview.svg);
+    const notify = message => {
+      if (viewerOptions.behavior.showCopyNotifications !== false) vscode.postMessage({ type: "copy-notification", message });
+    };
+    try {
+      if (!navigator.clipboard) throw new Error("Clipboard access is not available in this VS Code environment.");
+      const canWriteImages = typeof navigator.clipboard.write === "function" && typeof ClipboardItem !== "undefined";
+      if (format === "png") {
+        if (!canWriteImages) throw new Error("Image clipboard access is not available in this VS Code environment.");
+        await navigator.clipboard.write([new ClipboardItem({ "image/png": structurePng(svg) })]);
+        showCopied("copy-structure-png");
+        notify("Copied structure as PNG.");
+      } else {
+        try {
+          if (!canWriteImages) throw new Error();
+          await navigator.clipboard.write([new ClipboardItem({ "image/svg+xml": new Blob([svg], { type: "image/svg+xml" }) })]);
+          notify("Copied structure as SVG.");
+        } catch {
+          await navigator.clipboard.writeText(svg);
+          notify("Copied the structure SVG source (this environment does not support SVG images on the clipboard).");
+        }
+        showCopied("copy-structure-svg");
+      }
+    } catch (error) {
+      vscode.postMessage({ type: "clipboard-error", message: error?.message || "Could not copy the structure image." });
+    }
+  }
+
   async function copyStructureSmiles() {
     const smiles = structurePreview?.smiles;
     if (!smiles) return;
     try {
       await navigator.clipboard.writeText(smiles);
-      const button = document.getElementById("copy-structure-smiles");
-      if (button) {
-        button.innerHTML = toolbarIcon("check");
-        button.title = "Copied";
-        clearTimeout(copyStructureSmiles.timer);
-        copyStructureSmiles.timer = setTimeout(() => {
-          const current = document.getElementById("copy-structure-smiles");
-          if (current) { current.innerHTML = toolbarIcon("copy"); current.title = "Copy SMILES"; }
-        }, 1500);
-      }
+      showCopied("copy-structure-smiles");
       if (viewerOptions.behavior.showCopyNotifications !== false) {
         vscode.postMessage({ type: "copy-notification", message: "Copied SMILES." });
       }
@@ -1205,7 +1278,7 @@
     } else if (message?.type === "structure-rendered") {
       closeStructurePreview();
       const blob = new Blob([String(message.svg || "")], { type: "image/svg+xml" });
-      structurePreview = { smiles: String(message.smiles || ""), url: URL.createObjectURL(blob), view: defaultStructureView() };
+      structurePreview = { smiles: String(message.smiles || ""), svg: String(message.svg || ""), url: URL.createObjectURL(blob), view: defaultStructureView() };
       render();
       document.getElementById("close-structure")?.focus();
     } else if (message?.type === "structure-counts") {

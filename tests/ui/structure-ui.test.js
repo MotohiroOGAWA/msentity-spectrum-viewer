@@ -99,6 +99,8 @@ test("structure preview supports zoom and pan", () => {
   } });
   send({ type: "structure-rendered", smiles: "CCO", svg: "<svg xmlns='http://www.w3.org/2000/svg'/>" });
   assert.match(app.innerHTML, /id="structure-zoom-in"/);
+  assert.match(app.innerHTML, /id="copy-structure-png"[^>]*aria-label="Copy structure as PNG"/);
+  assert.match(app.innerHTML, /id="copy-structure-svg"[^>]*aria-label="Copy structure as SVG"/);
   assert.match(app.innerHTML, /transform: translate\(0px, 0px\) scale\(1\)/);
 
   const canvas = element("structure-canvas"), image = element("structure-image");
@@ -166,4 +168,23 @@ test("structure preview copies the SMILES with an icon button", async () => {
   assert.deepEqual(copied, ["CCO"]);
   assert.match(element("copy-structure-smiles").innerHTML, /icon-check/);
   assert.equal(posted.at(-1).type, "copy-notification");
+});
+
+test("structure images are copied with a transparent background", () => {
+  const source = fs.readFileSync(path.join(__dirname, "../../ui/viewer.js"), "utf8");
+  const helpers = new Function(`${source.slice(source.indexOf("  function transparentStructureSvg"), source.indexOf("  function structurePng"))}
+    return { transparentStructureSvg, structureSvgSize };`)();
+  const rdkitSvg = `<?xml version='1.0' encoding='iso-8859-1'?>
+<svg version='1.1' baseProfile='full' xmlns='http://www.w3.org/2000/svg' xml:space='preserve'
+width='560px' height='400px' viewBox='0 0 560 400'>
+<!-- END OF HEADER -->
+<rect style='opacity:1.0;fill:#FFFFFF;stroke:none' width='560.0' height='400.0' x='0.0' y='0.0'> </rect>
+<path class='bond-0 atom-0 atom-1' d='M 300.5,328.0 L 448.3,328.0' style='fill:none;stroke:#000000' />
+</svg>`;
+  const svg = helpers.transparentStructureSvg(rdkitSvg);
+  assert.doesNotMatch(svg, /<rect/);
+  assert.doesNotMatch(svg, /<\?xml/);
+  assert.match(svg, /^<svg /);
+  assert.match(svg, /class='bond-0 atom-0 atom-1'/);
+  assert.deepEqual({ ...helpers.structureSvgSize(svg) }, { width: 560, height: 400 });
 });
