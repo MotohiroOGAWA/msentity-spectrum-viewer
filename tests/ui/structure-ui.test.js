@@ -125,3 +125,45 @@ test("structure preview supports zoom and pan", () => {
   canvas.handlers.dblclick();
   assert.equal(image.style.transform, "translate(0px, 0px) scale(1)");
 });
+
+test("structure preview copies the SMILES with an icon button", async () => {
+  const elements = new Map();
+  const posted = [], copied = [];
+  let onMessage;
+  const app = { dataset: { filename: "sample.msp" }, innerHTML: "" };
+  const element = id => {
+    if (!elements.has(id)) elements.set(id, {
+      hidden: true, value: "", style: {}, innerHTML: "", title: "", classList: { add() {}, remove() {} },
+      setAttribute() {}, focus() {}, handlers: {},
+      addEventListener(name, handler) { this.handlers[name] = handler; }
+    });
+    return elements.get(id);
+  };
+  const document = {
+    getElementById: id => id === "app" ? app : element(id),
+    querySelector: () => null, querySelectorAll: () => [], addEventListener() {}
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../../ui/viewer.js"), "utf8"), {
+    Blob, URL, document, setTimeout, clearTimeout,
+    navigator: { clipboard: { writeText: async text => { copied.push(text); } } },
+    window: { addEventListener: (_, handler) => { onMessage = handler; } },
+    acquireVsCodeApi: () => ({ postMessage: message => posted.push(message) })
+  });
+  const send = data => onMessage({ data });
+  send({ type: "backend-ready", dataset: { id: "dataset", name: "sample.msp" } });
+  send({ type: "capabilities", chemistry: { backend: "rdkit", smarts_filter: true, structure_render: true } });
+  send({ type: "dataset-page", value: {
+    dataset_id: "dataset", columns: ["SMILES"], all_columns: ["SMILES"], rows: [{ SMILES: "CCO" }], row_ids: [0],
+    structure_smiles_column: "SMILES", total_rows: 1, total_pages: 1, attributes: {}, tags: []
+  } });
+  send({ type: "structure-rendered", smiles: "CCO", svg: "<svg xmlns='http://www.w3.org/2000/svg'/>" });
+  const markup = app.innerHTML.match(/<button id="copy-structure-smiles"[\s\S]*?<\/button>/)[0];
+  assert.match(markup, /aria-label="Copy SMILES"/);
+  assert.match(markup, /<svg class="toolbar-icon icon-copy"/);
+  assert.doesNotMatch(markup.replace(/<[^>]*>/g, ""), /\S/, "icon only, no visible text");
+
+  await element("copy-structure-smiles").handlers.click();
+  assert.deepEqual(copied, ["CCO"]);
+  assert.match(element("copy-structure-smiles").innerHTML, /icon-check/);
+  assert.equal(posted.at(-1).type, "copy-notification");
+});

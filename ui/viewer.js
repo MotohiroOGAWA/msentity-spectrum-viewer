@@ -45,6 +45,11 @@
     settings: '<circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2.5"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4M4.9 4.9l2.8 2.8m8.6 8.6 2.8 2.8M19.1 4.9l-2.8 2.8m-8.6 8.6-2.8 2.8"/>',
     lock: '<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',
     unlock: '<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M16 10V7a4 4 0 0 0-7.5-2"/>',
+    copy: '<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/>',
+    check: '<path d="m4 12.5 5 5L20 6.5"/>',
+    zoomIn: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5M7.5 10.5h6M10.5 7.5v6"/>',
+    zoomOut: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5M7.5 10.5h6"/>',
+    zoomReset: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/><circle cx="12" cy="12" r="2.5"/>',
   })[name]}</svg>`;
 
   let value = null;
@@ -601,7 +606,7 @@
         </tbody></table></div>
         <div class="pagination"><div class="pagination-summary"><span>${start}–${end} of ${totalRows()}</span><span id="similarity-progress" class="similarity-progress" role="status">${calculatingSimilarity ? similarityProgressText() : ""}</span></div><div class="page-controls"><button id="prev-page" ${page() === 0 || loadingPage ? "disabled" : ""}>‹</button><span><input id="page-input" type="number" min="1" max="${pageCount()}" value="${page() + 1}" ${loadingPage ? "disabled" : ""}/> / ${pageCount()}</span><button id="next-page" ${page() >= pageCount() - 1 || loadingPage ? "disabled" : ""}>›</button></div><span>${loadingPage ? "Loading…" : `${pageSize()} rows/page`}</span></div>
         ${similarityFormMarkup()}
-        ${structurePreview ? `<div class="structure-backdrop" id="structure-backdrop"><section class="structure-preview" role="dialog" aria-modal="true" aria-labelledby="structure-title"><header><strong id="structure-title">Structure</strong><div class="structure-zoom-controls"${structurePreview.url ? "" : " hidden"}><button id="structure-zoom-out" title="Zoom out (−)" aria-label="Zoom out">−</button><span id="structure-zoom-level" aria-live="polite">${Math.round(structurePreview.view.scale * 100)}%</span><button id="structure-zoom-in" title="Zoom in (+)" aria-label="Zoom in">+</button><button id="structure-zoom-reset" title="Reset zoom and position (0, or double-click)">Reset</button></div><button id="close-structure" class="modal-close" aria-label="Close structure preview">×</button></header><div class="structure-canvas" id="structure-canvas" title="${structurePreview.url ? "Wheel to zoom, drag to move, double-click to reset" : ""}">${structurePreview.url ? `<img id="structure-image" draggable="false" style="transform: ${structureTransform()}" src="${esc(structurePreview.url)}" alt="Chemical structure for ${esc(structurePreview.smiles)}">` : `<span>Rendering structure…</span>`}</div><code>${esc(structurePreview.smiles)}</code></section></div>` : ""}
+        ${structurePreview ? `<div class="structure-backdrop" id="structure-backdrop"><section class="structure-preview" role="dialog" aria-modal="true" aria-labelledby="structure-title"><header><strong id="structure-title">Structure</strong><div class="structure-zoom-controls"${structurePreview.url ? "" : " hidden"}><button id="structure-zoom-out" class="structure-tool-button" title="Zoom out (−)" aria-label="Zoom out">${toolbarIcon("zoomOut")}</button><span id="structure-zoom-level" aria-live="polite">${Math.round(structurePreview.view.scale * 100)}%</span><button id="structure-zoom-in" class="structure-tool-button" title="Zoom in (+)" aria-label="Zoom in">${toolbarIcon("zoomIn")}</button><button id="structure-zoom-reset" class="structure-tool-button" title="Reset zoom and position (0, or double-click)" aria-label="Reset zoom and position">${toolbarIcon("zoomReset")}</button></div><button id="close-structure" class="modal-close" aria-label="Close structure preview">×</button></header><div class="structure-canvas" id="structure-canvas" title="${structurePreview.url ? "Wheel to zoom, drag to move, double-click to reset" : ""}">${structurePreview.url ? `<img id="structure-image" draggable="false" style="transform: ${structureTransform()}" src="${esc(structurePreview.url)}" alt="Chemical structure for ${esc(structurePreview.smiles)}">` : `<span>Rendering structure…</span>`}</div><div class="structure-smiles"><code>${esc(structurePreview.smiles)}</code><button id="copy-structure-smiles" class="structure-tool-button" aria-label="Copy SMILES" title="Copy SMILES">${toolbarIcon("copy")}</button></div></section></div>` : ""}
       </div>`;
 
     applyColumnWidths();
@@ -872,6 +877,7 @@
     document.getElementById("close-structure")?.addEventListener("click", () => { closeStructurePreview(); render(); });
     document.getElementById("structure-backdrop")?.addEventListener("click", event => { if (event.target.id === "structure-backdrop") { closeStructurePreview(); render(); } });
     bindStructureZoom();
+    document.getElementById("copy-structure-smiles")?.addEventListener("click", copyStructureSmiles);
   }
 
   function bindSimilarityForm() {
@@ -1018,6 +1024,29 @@
     document.getElementById("structure-zoom-in")?.addEventListener("click", () => zoomStructure(STRUCTURE_ZOOM_STEP));
     document.getElementById("structure-zoom-out")?.addEventListener("click", () => zoomStructure(1 / STRUCTURE_ZOOM_STEP));
     document.getElementById("structure-zoom-reset")?.addEventListener("click", resetStructureView);
+  }
+
+  async function copyStructureSmiles() {
+    const smiles = structurePreview?.smiles;
+    if (!smiles) return;
+    try {
+      await navigator.clipboard.writeText(smiles);
+      const button = document.getElementById("copy-structure-smiles");
+      if (button) {
+        button.innerHTML = toolbarIcon("check");
+        button.title = "Copied";
+        clearTimeout(copyStructureSmiles.timer);
+        copyStructureSmiles.timer = setTimeout(() => {
+          const current = document.getElementById("copy-structure-smiles");
+          if (current) { current.innerHTML = toolbarIcon("copy"); current.title = "Copy SMILES"; }
+        }, 1500);
+      }
+      if (viewerOptions.behavior.showCopyNotifications !== false) {
+        vscode.postMessage({ type: "copy-notification", message: "Copied SMILES." });
+      }
+    } catch (error) {
+      vscode.postMessage({ type: "clipboard-error", message: error?.message || "Could not copy the SMILES." });
+    }
   }
 
   function closeStructurePreview() {
