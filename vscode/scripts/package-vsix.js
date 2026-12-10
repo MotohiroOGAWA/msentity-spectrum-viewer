@@ -57,7 +57,7 @@ fs.cpSync(path.join(root, "host"), path.join(stage, "host"), {
 // Manifest: the variant without RDKit says so in its display name.
 const manifest = JSON.parse(fs.readFileSync(path.join(extensionDir, "package.json"), "utf8"));
 if (!withRdkit) manifest.displayName = `${manifest.displayName} (without RDKit)`;
-// Keep the original dependency PNGs under their repository-relative paths.
+// Keep icon assets under their repository-relative paths.
 function stageIcon(iconPath) {
   const source = path.resolve(extensionDir, iconPath);
   const relative = path.relative(root, source);
@@ -67,6 +67,12 @@ function stageIcon(iconPath) {
   return "./" + relative.split(path.sep).join("/");
 }
 
+const marketplaceIconLimit = 1024 * 1024;
+const marketplaceIcon = path.resolve(extensionDir, manifest.icon);
+const marketplaceIconSize = fs.statSync(marketplaceIcon).size;
+if (marketplaceIconSize > marketplaceIconLimit) {
+  throw new Error(`Marketplace icon ${manifest.icon} is ${marketplaceIconSize} bytes. The limit is ${marketplaceIconLimit} bytes.`);
+}
 manifest.icon = stageIcon(manifest.icon);
 for (const { icon } of manifest.contributes.languages) {
   if (!icon) continue;
