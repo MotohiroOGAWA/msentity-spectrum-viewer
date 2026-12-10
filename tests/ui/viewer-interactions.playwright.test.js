@@ -339,3 +339,52 @@ test("metadata sorting preserves column widths and horizontal scroll while the b
     await browser.close();
   }
 });
+
+test("filter JSON restores nested conditions and leaves them intact on invalid import", { skip }, async () => {
+  const { browser, page } = await openViewer({ holdPageReply: true });
+  try {
+    const filters = {
+      logic: "or",
+      children: [
+        { column: "Column_01", operator: "contains", value: "example" },
+        { logic: "and", children: [
+          { operator: "neutral_loss", mz: "18", tolerance: "10", tolerance_unit: "ppm", intensity: "0.2" }
+        ] }
+      ]
+    };
+    await page.locator("#filter-button").click();
+    const loadButton = page.getByRole("button", { name: "Load filters from JSON" });
+    const saveButton = page.getByRole("button", { name: "Save filters as JSON" });
+    assert.equal(await loadButton.getAttribute("title"), "Load filters from JSON");
+    assert.equal(await saveButton.getAttribute("title"), "Save filters as JSON");
+    await loadButton.click();
+    assert.equal(await page.evaluate(() => window.__trace.messages.at(-1).type), "load-filters");
+
+    const load = text => page.evaluate(text => {
+      window.postMessage({ type: "filter-file-loaded", datasetId: "dataset", text }, "*");
+    }, text);
+    await load(JSON.stringify({ version: 1, filters }));
+    await page.locator('[data-filter-field="mz"]').waitFor();
+    const request = await page.evaluate(() => window.__trace.messages.findLast(message => message.type === "page-request"));
+    assert.equal(request.page, 0);
+    assert.equal(request.filters.children[1].children[0].operator, "neutral_loss");
+    await page.evaluate(() => window.replyToPageRequest());
+    await page.locator("#filter-menu").waitFor({ state: "hidden" });
+    await page.locator("#filter-button").click();
+
+    await page.locator("#save-filters").click();
+    const saved = await page.evaluate(() => window.__trace.messages.findLast(message => message.type === "save-filters").text);
+    assert.deepEqual(JSON.parse(saved), { version: 1, filters });
+
+    filters.children[0].column = "Missing";
+    await load(JSON.stringify({ version: 1, filters }));
+    await page.getByRole("alert").filter({ hasText: "Column is unavailable" }).waitFor();
+    await load("{");
+    await page.getByRole("alert").filter({ hasText: "Invalid JSON" }).waitFor();
+    await page.locator("#save-filters").click();
+    assert.equal(await page.evaluate(() => window.__trace.messages.findLast(message => message.type === "save-filters").text), saved);
+    assert.equal(await page.evaluate(() => window.__trace.messages.filter(message => message.type === "page-request").length), 1);
+  } finally {
+    await browser.close();
+  }
+});

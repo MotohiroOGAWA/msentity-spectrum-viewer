@@ -50,6 +50,9 @@ precursor m/z** and **Include matched spectra and metadata** checked.
 - Paged spectrum metadata table with reorderable columns and one reusable spectrum panel
 - Full-dataset, multi-condition filtering (text/number `=`, text `!=`, `contains`, `>`, `>=`, `<`, `<=`,
   peaks within an m/z tolerance, neutral losses) and prioritized multi-column sorting
+- In **Filter**, use the save and open-folder icons to reuse conditions and groups.
+  Hover over each icon to see **Save filters as JSON** or **Load filters from JSON**.
+  Loading a file replaces the conditions and applies them to the active dataset.
 - Edit dataset description, attributes, tags, metadata cells, and peak annotations; add columns
 - Assign sequential SpecID values with an optional prefix
 - MSP/MGF loading progress with bytes, percentage, and spectrum count

@@ -609,6 +609,35 @@ class MSEntityViewerProvider {
           if (name !== undefined && !disposed) writeRequest({ type: "merge-datasets", dataset_ids: choices.map(item => item.dataset.id), name });
           break;
         }
+        case "save-filters": {
+          try {
+            const target = await vscode.window.showSaveDialog({
+              defaultUri: vscode.Uri.joinPath(document.uri, "..", "filters.json"),
+              filters: { JSON: ["json"] }
+            });
+            if (!target) break;
+            const outputUri = /\.json$/i.test(target.path) ? target : target.with({ path: target.path + ".json" });
+            await vscode.workspace.fs.writeFile(outputUri, Buffer.from(message.text, "utf8"));
+            vscode.window.showInformationMessage(`Saved filters to ${path.basename(outputUri.path)}`);
+          } catch (error) {
+            vscode.window.showErrorMessage(`Could not save filters: ${error.message}`);
+          }
+          break;
+        }
+        case "load-filters": {
+          try {
+            const files = await vscode.window.showOpenDialog({
+              canSelectMany: false,
+              filters: { JSON: ["json"] }
+            });
+            if (!files?.length) break;
+            const bytes = await vscode.workspace.fs.readFile(files[0]);
+            send({ type: "filter-file-loaded", datasetId: message.datasetId, text: Buffer.from(bytes).toString("utf8") });
+          } catch (error) {
+            vscode.window.showErrorMessage(`Could not load filters: ${error.message}`);
+          }
+          break;
+        }
         case "export-dataset": {
           const format = await vscode.window.showQuickPick(Object.keys(DATASET_FORMATS), {
             title: "Export msentity dataset",

@@ -38,6 +38,8 @@
     metadata: '<path d="M14 3H5v18h14V8l-5-5v5h5M8 12h8M8 16h8"/>',
     columns: '<rect x="3" y="3" width="18" height="18" rx="1"/><path d="M11 3v18M3 10h18M6 6h2m6 0h4M6 14h2m6 0h4"/>',
     filter: '<path d="M3 4h18l-7 9v6l-4 2v-8L3 4Z"/>',
+    save: '<path d="M4 3h13l4 4v14H3V3h1ZM7 3v6h9V3M7 21v-7h10v7"/>',
+    openFolder: '<path d="M3 19V5h7l2 2h8v4m-1 8H3l4-8h16l-4 8Z"/>',
     specid: '<path d="M3 3h9l9 9-9 9-9-9V3Z"/><circle cx="7.5" cy="7.5" r="1"/>',
     export: '<path d="M12 16V3m-5 5 5-5 5 5M5 12H3v9h18v-9h-2"/>',
     similarity: '<path d="M5 20V13m7 7V4m7 16V9" stroke-width="3"/>',
@@ -258,6 +260,7 @@
   let filters = { logic: "and", children: [] };
   let rowSort = [];
   let filterSequence = 0;
+  let filterFileError = "";
   let selectedSpectrumIndex = null;
   let loadingProgress = null;
   let exporting = false;
@@ -355,6 +358,68 @@
     }
     return null;
   };
+
+  const columnFilterOperators = () => [
+    ["text_eq", "= (text)"], ["numeric_eq", "= (number)"], ["!=", "!= (text)"], ["contains", "contains"],
+    [">", "> (number)"], [">=", ">= (number)"], ["<", "< (number)"], ["<=", "<= (number)"], ["is_missing", "is missing"], ["is_not_missing", "is not missing"],
+    ...(chemistryCapabilities.smarts_filter ? [["smarts", "SMARTS substructure"], ["smarts_not_match", "SMARTS does not match"]] : [])
+  ];
+
+  function parseFilterFile(text) {
+    let preset;
+    try {
+      preset = JSON.parse(text.replace(/^\uFEFF/, ""));
+    } catch {
+      throw new Error("Invalid JSON.");
+    }
+    if (preset?.version !== 1 || !Array.isArray(preset.filters?.children)) {
+      throw new Error("Expected a version 1 filter file.");
+    }
+
+    const availableColumns = new Set(columns());
+    const operators = new Set(columnFilterOperators().map(([operator]) => operator));
+    let sequence = 0;
+    const readNode = (node, root = false) => {
+      if (!node || typeof node !== "object" || Array.isArray(node)) {
+        throw new Error("Invalid filter condition.");
+      }
+      const id = root ? 0 : ++sequence;
+      if (Array.isArray(node.children)) {
+        if (node.logic !== "and" && node.logic !== "or") {
+          throw new Error("Filter group logic must be AND or OR.");
+        }
+        return { id, logic: node.logic, children: node.children.map(child => readNode(child)) };
+      }
+
+      const { operator, column, value, mz, tolerance, tolerance_unit, intensity } = node;
+      if (operator === "spectrum_peak" || operator === "neutral_loss") {
+        const numberField = field => field === "" ||
+          ((typeof field === "string" || typeof field === "number") &&
+            String(field).trim() !== "" && Number.isFinite(Number(field)));
+        if (![mz, tolerance, intensity].every(numberField) ||
+            Number(tolerance) < 0 || Number(intensity) < 0 || Number(intensity) > 1 ||
+            !["Da", "ppm"].includes(tolerance_unit)) {
+          throw new Error("Invalid peak filter settings.");
+        }
+        return { id, operator, mz, tolerance, tolerance_unit, intensity };
+      }
+
+      if (!operators.has(operator)) {
+        throw new Error(`Unsupported filter operator: ${String(operator)}.`);
+      }
+      if (!availableColumns.has(column)) {
+        throw new Error(`Column is unavailable in this dataset: ${String(column)}.`);
+      }
+      if (typeof value !== "string" && typeof value !== "number") {
+        throw new Error("Invalid column filter value.");
+      }
+      return { id, operator, column, value };
+    };
+
+    const restored = readNode(preset.filters, true);
+    filterSequence = sequence;
+    return restored;
+  }
 
   function ensureColumns() {
     const cols = columns();
@@ -545,11 +610,7 @@
       <select data-group-logic aria-label="Group logic"><option value="and" ${group.logic !== "or" ? "selected" : ""}>AND</option><option value="or" ${group.logic === "or" ? "selected" : ""}>OR</option></select>
       ${root ? "" : '<button class="remove-group" title="Remove group">×</button>'}</legend>
       ${(group.children || []).map(filter => filter.children ? renderFilterGroup(filter) : (() => { const spectral = ["spectrum_peak", "neutral_loss"].includes(filter.operator); return `<div class="filter-row ${spectral ? "spectrum-filter-row" : ""}" data-filter-id="${filter.id}">
-          ${spectral ? `<fieldset class="peak-kind"><legend>Peak type</legend><label><input data-filter-field="operator" name="peak-type-${filter.id}" type="radio" value="spectrum_peak" ${filter.operator === "spectrum_peak" ? "checked" : ""}>Product ion</label><label><input data-filter-field="operator" name="peak-type-${filter.id}" type="radio" value="neutral_loss" ${filter.operator === "neutral_loss" ? "checked" : ""}>Neutral loss</label></fieldset><label class="mz-tolerance"><span>m/z</span><input data-filter-field="mz" type="number" step="any" value="${esc(filter.mz)}" placeholder="123.45" aria-label="m/z"><span>±</span><input data-filter-field="tolerance" type="number" min="0" step="any" value="${esc(filter.tolerance)}" placeholder="0.01" aria-label="Tolerance"><select data-filter-field="tolerance_unit" aria-label="Tolerance unit"><option value="Da" ${filter.tolerance_unit !== "ppm" ? "selected" : ""}>Da</option><option value="ppm" ${filter.tolerance_unit === "ppm" ? "selected" : ""}>ppm</option></select></label><label class="intensity-filter"><span>Min intensity</span><input data-intensity-slider type="range" min="0" max="1" step="0.01" value="${esc(filter.intensity ?? 0)}" aria-label="Minimum normalized intensity slider"><input data-filter-field="intensity" type="number" min="0" max="1" step="0.01" value="${esc(filter.intensity ?? 0)}" aria-label="Minimum normalized intensity"></label>` : `<select data-filter-target aria-label="Column">${cols.map((c) => `<option value="${esc(c)}" ${c === filter.column ? "selected" : ""}>${esc(c)}</option>`).join("")}</select><select data-filter-field="operator" aria-label="Operator">${[
-            ["text_eq", "= (text)"], ["numeric_eq", "= (number)"], ["!=", "!= (text)"], ["contains", "contains"],
-            [">", "> (number)"], [">=", ">= (number)"], ["<", "< (number)"], ["<=", "<= (number)"], ["is_missing", "is missing"], ["is_not_missing", "is not missing"],
-            ...(chemistryCapabilities.smarts_filter ? [["smarts", "SMARTS substructure"], ["smarts_not_match", "SMARTS does not match"]] : [])
-          ].map(([op, label]) => `<option value="${esc(op)}" ${op === filter.operator ? "selected" : ""}>${esc(label)}</option>`).join("")}</select>
+          ${spectral ? `<fieldset class="peak-kind"><legend>Peak type</legend><label><input data-filter-field="operator" name="peak-type-${filter.id}" type="radio" value="spectrum_peak" ${filter.operator === "spectrum_peak" ? "checked" : ""}>Product ion</label><label><input data-filter-field="operator" name="peak-type-${filter.id}" type="radio" value="neutral_loss" ${filter.operator === "neutral_loss" ? "checked" : ""}>Neutral loss</label></fieldset><label class="mz-tolerance"><span>m/z</span><input data-filter-field="mz" type="number" step="any" value="${esc(filter.mz)}" placeholder="123.45" aria-label="m/z"><span>±</span><input data-filter-field="tolerance" type="number" min="0" step="any" value="${esc(filter.tolerance)}" placeholder="0.01" aria-label="Tolerance"><select data-filter-field="tolerance_unit" aria-label="Tolerance unit"><option value="Da" ${filter.tolerance_unit !== "ppm" ? "selected" : ""}>Da</option><option value="ppm" ${filter.tolerance_unit === "ppm" ? "selected" : ""}>ppm</option></select></label><label class="intensity-filter"><span>Min intensity</span><input data-intensity-slider type="range" min="0" max="1" step="0.01" value="${esc(filter.intensity ?? 0)}" aria-label="Minimum normalized intensity slider"><input data-filter-field="intensity" type="number" min="0" max="1" step="0.01" value="${esc(filter.intensity ?? 0)}" aria-label="Minimum normalized intensity"></label>` : `<select data-filter-target aria-label="Column">${cols.map((c) => `<option value="${esc(c)}" ${c === filter.column ? "selected" : ""}>${esc(c)}</option>`).join("")}</select><select data-filter-field="operator" aria-label="Operator">${columnFilterOperators().map(([op, label]) => `<option value="${esc(op)}" ${op === filter.operator ? "selected" : ""}>${esc(label)}</option>`).join("")}</select>
           <input data-filter-field="value" value="${esc(filter.value)}" placeholder="Value" />`}
           <button class="remove-filter" title="Remove filter">×</button></div>`; })()).join("")}
       <div class="filter-add-actions"><button ${root ? 'id="add-filter"' : ""} data-add-filter>+ Column filter</button><button ${root ? 'id="add-peak-filter"' : ""} data-add-peak-filter>+ Peak filter</button><button data-add-group>+ Group</button></div>
@@ -557,7 +618,8 @@
     const filterMenu = filterMenuOpen ? `
       <div class="filter-menu" id="filter-menu">
         <div class="filter-title"><strong>Filters</strong></div>${renderFilterGroup(filters, true)}
-        <div class="filter-actions"><button id="clear-filters" class="secondary-button" ${filterCount(filters) ? "" : "disabled"}>Clear</button><button id="apply-filters">Apply</button></div>
+        ${filterFileError ? `<p role="alert">${esc(filterFileError)}</p>` : ""}
+        <div class="filter-actions"><button id="save-filters" class="secondary-button filter-file-button" title="Save filters as JSON" aria-label="Save filters as JSON">${toolbarIcon("save")}</button><button id="load-filters" class="secondary-button filter-file-button" title="Load filters from JSON" aria-label="Load filters from JSON">${toolbarIcon("openFolder")}</button><button id="clear-filters" class="secondary-button" ${filterCount(filters) ? "" : "disabled"}>Clear</button><button id="apply-filters">Apply</button></div>
       </div>` : "";
 
     app.innerHTML = `
@@ -758,7 +820,7 @@
     document.querySelector("[data-action='all-columns']")?.addEventListener("click", () => { columnMenuScrollTop = document.getElementById("column-menu")?.scrollTop || 0; selectedColumns = allSelected ? [] : [...cols]; render(); });
     document.querySelectorAll("[data-column]").forEach((el) => el.addEventListener("click", () => toggleColumn(el.dataset.column)));
     document.querySelectorAll("[data-move-column]").forEach((el) => el.addEventListener("click", () => moveColumn(el.dataset.moveColumn, Number(el.dataset.offset))));
-    document.getElementById("filter-button")?.addEventListener("click", (e) => { e.stopPropagation(); datasetMenuOpen = false; moreActionsOpen = false; filterMenuOpen = !filterMenuOpen; columnMenuOpen = false; render();
+    document.getElementById("filter-button")?.addEventListener("click", (e) => { e.stopPropagation(); datasetMenuOpen = false; moreActionsOpen = false; filterMenuOpen = !filterMenuOpen; filterFileError = ""; columnMenuOpen = false; render();
       document.querySelector("[data-add-filter]")?.focus?.(); });
     document.getElementById("add-filter")?.addEventListener("click", () => { filters.children.push({ id: ++filterSequence, column: cols[0] || "", operator: "text_eq", value: "" }); render(); });
     document.getElementById("add-peak-filter")?.addEventListener("click", () => { filters.children.push({ id: ++filterSequence, operator: "spectrum_peak", mz: "", tolerance: "", tolerance_unit: "Da", intensity: "0" }); render(); });
@@ -783,6 +845,13 @@
       slider?.addEventListener("input", () => { filter.intensity = slider.value; intensityInput.value = slider.value; });
       intensityInput?.addEventListener("input", () => { slider.value = intensityInput.value; });
       row.querySelector(".remove-filter")?.addEventListener("click", () => { found.parent.children = found.parent.children.filter(item => item !== filter); render(); });
+    });
+    document.getElementById("save-filters")?.addEventListener("click", () => {
+      const text = JSON.stringify({ version: 1, filters }, (key, value) => key === "id" ? undefined : value, 2);
+      vscode.postMessage({ type: "save-filters", text: text + "\n" });
+    });
+    document.getElementById("load-filters")?.addEventListener("click", () => {
+      vscode.postMessage({ type: "load-filters", datasetId: activeDatasetId });
     });
     document.getElementById("clear-filters")?.addEventListener("click", () => { filters = { logic: "and", children: [] }; refreshView(); });
     document.getElementById("apply-filters")?.addEventListener("click", refreshView);
@@ -1151,7 +1220,18 @@
 
   window.addEventListener("message", (event) => {
     const message = event.data;
-    if (message?.type === "viewer-config") {
+    if (message?.type === "filter-file-loaded") {
+      if (message.datasetId !== activeDatasetId || !value) return;
+      try {
+        filters = parseFilterFile(message.text);
+      } catch (error) {
+        filterFileError = `Could not load filters: ${error.message}`;
+        render();
+        return;
+      }
+      filterFileError = "";
+      refreshView();
+    } else if (message?.type === "viewer-config") {
       configureViewer(message.options || message);
       settingsOpen = false;
       render();
