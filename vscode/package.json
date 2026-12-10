@@ -3,7 +3,7 @@
   "displayName": "msentity MSMS Viewer",
   "icon": "./media/icon.png",
   "description": "View msentity datasets (MSDS, MSP, MGF, TSV, CSV) and similarity results (.mssim) in VS Code, powered by the msentity C++ library.",
-  "version": "1.4.3",
+  "version": "1.4.4",
   "publisher": "motohiroogawa",
   "license": "MIT",
   "engines": {
