@@ -74,7 +74,7 @@ msentity::FilterNode filter_node(const json& value, const MSDataset* dataset) {
       condition.minimum_relative_intensity = value.contains("intensity") ? required_number(value["intensity"], "") : 0;
     } catch (const FilterError&) { throw FilterError("m/z, tolerance, and intensity must be numeric"); }
     condition.tolerance_ppm = fold_case(json_text(value.value("tolerance_unit", json("Da")))) == "ppm";
-    condition.precursor_column = json_text(value.value("precursor_column", json("PrecursorMZ")));
+    condition.precursor_column = json_text(value.value("precursor_column", json("")));
   } else if (op == "smarts" || op == "smarts_not_match") throw FilterError("SMARTS filtering requires optional RDKit support");
   else throw FilterError("Unknown filter operator: " + op);
   if (dataset && condition.op != msentity::FilterOperator::RowIds &&
@@ -132,14 +132,14 @@ std::vector<int64_t> sorted_positions(std::vector<int64_t> positions,
 }
 
 MSDataset apply_dataset_view(const MSDataset& dataset, const json& filters, const json& sort,
-                             const json& columns) {
+                             const json& columns, std::vector<std::string>* warnings) {
   MSDataset view = dataset.slice(0, dataset.size());
   const auto& available = dataset.columns();
   auto has = [&](const std::string& column) {
     return std::find(available.begin(), available.end(), column) != available.end();
   };
 
-  view = view.filter(filter_group(dataset, filters));
+  view = msentity::FilterEvaluator::filter(view, filter_group(dataset, filters), warnings);
 
   json items = sort.is_object() ? json::array({sort}) : sort.is_array() ? sort : json::array();
   std::vector<std::vector<Value>> keys;

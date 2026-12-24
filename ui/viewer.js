@@ -5,10 +5,10 @@
   const app = document.getElementById("app");
   const filename = app.dataset.filename || "dataset";
   const defaultControls = { reload: true, filter: true, export: true, more: true, editLock: true,
-    metadata: true, columns: true, assignSpecId: true, structureCounts: true,
+    metadata: true, columns: true, precursorColumn: true, assignSpecId: true, structureCounts: true,
     similarity: true, loadingOptions: true, settings: true };
   let viewerOptions = { controls: { ...defaultControls }, behavior: {
-    copyLockedCells: true, lockedCellCopyGesture: "rightClick", showCopyNotifications: true
+    copyLockedCells: true, lockedCellCopyGesture: "rightClick", showCopyNotifications: true, precursorColumn: ""
   }, settings: [] };
   let viewerSettings = {};
   let settingsOpen = false;
@@ -138,7 +138,8 @@
       key1: defaultSimilarityKey(first), key2: defaultSimilarityKey(second),
       methods: SIMILARITY_METHODS.map(([m]) => m).filter(m =>
         (Array.isArray(defaults.methods) ? defaults.methods : defaults.method ? [defaults.method] : ["cosine"]).includes(m)),
-      precursorColumn: typeof defaults.precursor_column === "string" ? defaults.precursor_column : "",
+      precursorColumn: precursorChoices.has(first?.id) && first.id === activeDatasetId ? precursorColumn()
+        : typeof defaults.precursor_column === "string" ? defaults.precursor_column : "",
       threshold: String(defaults.threshold), toleranceUnit: tolerance.unit, toleranceDa: tolerance.da, tolerancePpm: tolerance.ppm,
       exponent: String(defaults.intensity_exponent), threads: String(Math.min(threads, maximumThreads)), maximumThreads,
       includeMatchedData: defaults.include_matched_data !== false,
@@ -434,8 +435,32 @@
     return String(row?.Name ?? row?.name ?? row?.TITLE ?? row?.Title ?? row?.ID ?? row?.id ?? `Spectrum ${index + 1}`);
   }
 
+  // Precursor m/z column of the active dataset: the user's choice in the toolbar,
+  // else the configured default (behavior.precursorColumn) when the dataset has
+  // it, else "" (detect it).
+  const PRECURSOR_COLUMNS = ["PrecursorMZ", "precursor_mz", "PEPMASS", "ParentMZ"];
+  const precursorChoices = new Map();   // dataset id → column, or "" for detection
+  const findColumn = name => columns().find(c => c === name) ?? columns().find(c => c.toLowerCase() === name.toLowerCase());
+  function precursorColumn() {
+    const choice = precursorChoices.get(activeDatasetId);
+    if (choice === "" || columns().includes(choice)) return choice;
+    const fallback = String(viewerOptions.behavior.precursorColumn || "").trim();
+    return (fallback && findColumn(fallback)) || "";
+  }
+  const usesPrecursor = group => (group.children || []).some(child => child.children ? usesPrecursor(child) : child.operator === "neutral_loss");
+  function setPrecursorColumn(column) {
+    precursorChoices.set(activeDatasetId, column);
+    if (usesPrecursor(filters)) refreshView();
+    else render();
+  }
+  // The filters as sent to the backend: neutral losses name the precursor column.
+  function requestFilters(group = filters) {
+    return { ...group, children: group.children.map(child => child.children ? requestFilters(child)
+      : child.operator === "neutral_loss" ? { ...child, precursor_column: precursorColumn() } : child) };
+  }
+
   function viewRequest(pageNumber = 0) {
-    return { type: "page-request", page: pageNumber, datasetId: activeDatasetId, filters, sort: rowSort, columns: selectedColumns };
+    return { type: "page-request", page: pageNumber, datasetId: activeDatasetId, filters: requestFilters(), sort: rowSort, columns: selectedColumns };
   }
 
   function refreshView() {
@@ -535,13 +560,14 @@
       addAction(`Sort as ${label} (ascending)`, () => setColumnSort(column, mode, "asc"));
       addAction(`Sort as ${label} (descending)`, () => setColumnSort(column, mode, "desc"));
     }
+    if (showControl("precursorColumn")) addAction("Use as precursor m/z", () => setPrecursorColumn(column));
     if (showControl("columnValueCounts")) {
       const divider = document.createElement("div");
       divider.className = "more-actions-divider";
       divider.setAttribute("role", "separator");
       menu.append(divider);
       addAction("Show value counts", () => vscode.postMessage({
-        type: "column-value-counts", datasetId: activeDatasetId, column, filters
+        type: "column-value-counts", datasetId: activeDatasetId, column, filters: requestFilters()
       }));
     }
     app.append(menu);
@@ -644,6 +670,7 @@
             ${showControl("filter") ? `<div class="filters"><button class="secondary-button" id="filter-button" aria-expanded="${filterMenuOpen}" aria-controls="filter-menu">${toolbarIcon("filter")}<span class="menu-action-label">Filter</span>${filterCount(filters) ? ` <span class="filter-count">${filterCount(filters)}</span>` : ""}</button>${filterMenu}</div>` : ""}
             ${showControl("export") ? `<button class="secondary-button" id="export-button" ${exporting || loadingPage || metadataBusy ? "disabled" : ""} title="Export dataset (Ctrl+S)">${toolbarIcon("export")}<span class="menu-action-label">${exporting ? `Exporting…${exportProgress == null ? "" : ` ${exportProgress.toFixed(1)}%`}` : "Export"}</span></button>` : ""}
           </div>
+          ${showControl("precursorColumn") ? `<label class="toolbar-group precursor-column" title="Column of the precursor m/z of this dataset, used by neutral loss filters and spectrum comparison. The default is set in Settings."><span>Precursor m/z</span><select id="precursor-column" ${loadingPage ? "disabled" : ""}><option value="">Auto (${esc(PRECURSOR_COLUMNS.map(findColumn).find(Boolean) || "none found")})</option>${cols.map(c => `<option value="${esc(c)}" ${c === precursorColumn() ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></label>` : ""}
           ${showControl("more") ? `<div class="more-actions columns">
             <button class="secondary-button" id="more-actions-button" aria-haspopup="menu" aria-controls="more-actions-menu" aria-expanded="${moreActionsOpen}"><span>More ...</span></button>
             <div id="more-actions-menu" class="more-actions-menu" role="menu" aria-label="Dataset actions" ${moreActionsOpen ? "" : "hidden"}>
@@ -719,6 +746,10 @@
       document.addEventListener("pointercancel", finish);
     }));
 
+    document.getElementById("precursor-column")?.addEventListener("change", event => {
+      setPrecursorColumn(event.target.value);
+      document.getElementById("precursor-column")?.focus?.();
+    });
     const moreButton = document.getElementById("more-actions-button");
     const menuItems = () => [...document.querySelectorAll("#more-actions-menu button:not(:disabled)")];
     moreButton?.addEventListener("click", (e) => {
@@ -910,7 +941,7 @@
     document.getElementById("loading-options-button")?.addEventListener("click", () => {
       columnWidths.delete(activeDatasetId);
       resettingColumnWidths.add(activeDatasetId);
-      moreActionsOpen = false; render(); vscode.postMessage({ type: "change-load-options", datasetId: activeDatasetId, filters, sort: rowSort });
+      moreActionsOpen = false; render(); vscode.postMessage({ type: "change-load-options", datasetId: activeDatasetId, filters: requestFilters(), sort: rowSort });
     });
     document.getElementById("add-dataset")?.addEventListener("click", () => { datasetMenuOpen = false; render(); vscode.postMessage({ type: "add-dataset" }); });
     document.getElementById("merge-datasets")?.addEventListener("click", () => { datasetMenuOpen = false; render(); vscode.postMessage({ type: "choose-merge-datasets", datasets: datasetOptions }); });
@@ -923,10 +954,10 @@
       moreActionsOpen = false;
       calculatingStructureCounts = true;
       render();
-      vscode.postMessage({ type: "calculate-structure-counts", datasetId: activeDatasetId, filters });
+      vscode.postMessage({ type: "calculate-structure-counts", datasetId: activeDatasetId, filters: requestFilters() });
     });
     document.getElementById("export-button")?.addEventListener("click", requestExport);
-    document.getElementById("reload-button")?.addEventListener("click", () => { columnWidths.delete(activeDatasetId); resettingColumnWidths.add(activeDatasetId); structureCounts = null; loadingPage = true; selectedSpectrumIndex = null; render(); vscode.postMessage({ type: "reload", datasetId: activeDatasetId, filters, sort: rowSort }); });
+    document.getElementById("reload-button")?.addEventListener("click", () => { columnWidths.delete(activeDatasetId); resettingColumnWidths.add(activeDatasetId); structureCounts = null; loadingPage = true; selectedSpectrumIndex = null; render(); vscode.postMessage({ type: "reload", datasetId: activeDatasetId, filters: requestFilters(), sort: rowSort }); });
     document.getElementById("prev-page")?.addEventListener("click", () => requestPage(page() - 1));
     document.getElementById("next-page")?.addEventListener("click", () => requestPage(page() + 1));
     const pageInput = document.getElementById("page-input");
@@ -1211,6 +1242,7 @@
         globalIndex,
         rowId: value.row_ids[index],
         title: titleFor(row, globalIndex),
+        precursorColumn: precursorColumn(),
         datasetId: activeDatasetId,
         datasetName: value.dataset_name || filename,
         datasetPath: value.dataset_path || ""
@@ -1277,6 +1309,7 @@
     } else if (message?.type === "dataset-removed") {
       datasetOptions = datasetOptions.filter(item => item.id !== message.dataset_id);
       datasetPages.delete(message.dataset_id);
+      precursorChoices.delete(message.dataset_id);
       changedDatasets.delete(message.dataset_id);
       if (activeDatasetId === message.dataset_id) {
         activeDatasetId = datasetOptions[0]?.id || "";
@@ -1477,7 +1510,7 @@
     datasetMenuOpen = false; moreActionsOpen = false; columnMenuOpen = false; filterMenuOpen = false;
     exporting = true; render();
     vscode.postMessage({type: "export-dataset", datasetId: activeDatasetId,
-      datasetPath: value.dataset_path, filters, sort: rowSort, columns: selectedColumns});
+      datasetPath: value.dataset_path, filters: requestFilters(), sort: rowSort, columns: selectedColumns});
   }
 
   document.addEventListener("keydown", (e) => {

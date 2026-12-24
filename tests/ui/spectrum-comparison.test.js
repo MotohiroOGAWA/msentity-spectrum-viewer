@@ -58,6 +58,16 @@ try { ({ chromium } = require('playwright')); } catch { chromium = null; }
     assert.equal(await note(), 0);
     assert.equal(await matched(), 2);
 
+    // The column chosen for a spectrum's dataset takes precedence, "" detecting it.
+    const lowerWith = (precursorColumn, row) => send({ type: 'spectrum', payload: { ...spectrum('lower', [100, 200], row), precursorColumn } });
+    await lowerWith('Mine', { Mine: '', ParentMZ: '450' });
+    assert.match(await page.locator('.similarity-note').innerText(), /lower spectrum \(column: Mine\)/);
+    await lowerWith('Mine', { Mine: '450', ParentMZ: '1' });
+    assert.equal(await matched(), 2);
+    await lowerWith('', { ParentMZ: '450' });
+    assert.equal(await matched(), 2);
+    await lower({ ParentMZ: '450' });
+
     // A configured column replaces detection, even one named Auto; empty detects again.
     await send({ type: 'comparison-settings', precursor_column: 'Auto' });
     assert.equal(await method(), 'dot');

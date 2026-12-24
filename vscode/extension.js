@@ -353,7 +353,8 @@ class MSEntityViewerProvider {
           else webview.postMessage({ type: "viewer-config", options: { behavior: {
             copyLockedCells: vscode.workspace.getConfiguration("msentitySpectrumViewer").get("copyLockedCells", true) !== false,
             lockedCellCopyGesture: vscode.workspace.getConfiguration("msentitySpectrumViewer").get("lockedCellCopyGesture", "rightClick"),
-            showCopyNotifications: vscode.workspace.getConfiguration("msentitySpectrumViewer").get("showCopyNotifications", true) !== false
+            showCopyNotifications: vscode.workspace.getConfiguration("msentitySpectrumViewer").get("showCopyNotifications", true) !== false,
+            precursorColumn: vscode.workspace.getConfiguration("msentitySpectrumViewer.spectrumComparison").get("precursorColumn", "")
           } } });
           if (!reconnecting) {
             for (const pending of held.splice(0)) webview.postMessage(pending);

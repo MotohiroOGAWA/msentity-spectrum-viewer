@@ -371,7 +371,7 @@
           "msentitySpectrumViewer.spectrumComparison.precursorColumn": {
             "type": "string",
             "default": "",
-            "markdownDescription": "Metadata column holding the precursor m/z of compared spectra (column names are compared case-insensitively; the first number of the value is used). Leave empty to detect it automatically: the first of PrecursorMZ, precursor_mz, PEPMASS, and ParentMZ that has a positive number. Modified dot product and BONANZA need a precursor m/z on both spectra and are unavailable otherwise."
+            "markdownDescription": "Default metadata column of the precursor m/z, for neutral loss filters, compared spectra, and Calculate similarity (column names are compared case-insensitively; the first number of the value is used). **Precursor m/z** in the Dataset Viewer toolbar selects another column for the open dataset. Leave empty to detect it automatically: the first of PrecursorMZ, precursor_mz, PEPMASS, and ParentMZ that has a positive number. Modified dot product and BONANZA need a precursor m/z on both spectra and are unavailable otherwise."
           }
         }
       },

@@ -201,6 +201,8 @@ button:disabled { cursor: default; opacity: .5; }
 .dataset-heading select { min-width: min(220px, 70vw); max-width: min(360px, 80vw); }
 .toolbar-group { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding-left: 12px; border-left: 1px solid var(--border); }
 .toolbar button { white-space: nowrap; }
+.precursor-column { flex-wrap: nowrap; white-space: nowrap; }
+.precursor-column select { max-width: 180px; min-height: 30px; padding: 4px 6px; border: 1px solid var(--vscode-dropdown-border, var(--border)); border-radius: 4px; background: var(--vscode-dropdown-background, var(--panel)); color: var(--vscode-dropdown-foreground, var(--text)); }
 .dataset-primary { font-weight: 600; border-color: var(--vscode-focusBorder, var(--accent)); }
 .more-actions { margin-left: auto; position: relative; }
 .edit-lock-button { display: inline-grid; place-items: center; min-width: 38px; min-height: 38px; padding: 7px; }

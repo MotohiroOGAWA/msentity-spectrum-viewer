@@ -175,11 +175,12 @@ window.msentityViewerOptions = {
   behavior: {
     copyLockedCells: true,
     lockedCellCopyGesture: "rightClick",
-    showCopyNotifications: true
+    showCopyNotifications: true,
+    precursorColumn: ""   // default precursor m/z column; "" detects it
   },
   controls: {
     reload: false, filter: false, export: true, more: true,
-    metadata: false, columns: true, assignSpecId: false,
+    metadata: false, columns: true, precursorColumn: true, assignSpecId: false,
     structureCounts: false, similarity: true,
     loadingOptions: false, settings: true
   },

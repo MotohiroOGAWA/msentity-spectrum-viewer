@@ -2,7 +2,8 @@
 // Column creation, peak annotations, peak filters, and MSDS round trip.
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const { skip, runBackend, tempDir, ofType } = require("./helpers");
+const { spawnSync } = require("node:child_process");
+const { skip, runBackend, tempDir, ofType, parse, BACKEND } = require("./helpers");
 
 test("columns, peak edits, peak filters, and MSDS round trip", { skip }, () => {
   const tmp = tempDir();
@@ -45,6 +46,38 @@ test("columns, peak edits, peak filters, and MSDS round trip", { skip }, () => {
     assert.equal(pages[5].spectra[0].metadata[1].Annotation, "fragment <A>");
     assert.equal(pages[5].spectra[1].metadata[0].Annotation, "");
     assert.equal(pages[5].rows[1].Group, "sample");
+  } finally {
+    tmp.cleanup();
+  }
+});
+
+test("neutral loss filters skip rows without a numeric precursor and log them once", { skip }, () => {
+  const tmp = tempDir();
+  try {
+    const source = tmp.file("source.tsv",
+      "Name\tPrecursorMZ\tOther\tPeak\na\t250\t\t100,10\nb\t\t250\t100,10\nc\tn/a\t250 99\t100,10\nd\t300\t300\t100,10\n");
+    const loss = (column) => ({ operator: "neutral_loss", mz: 150, tolerance: 0.1, tolerance_unit: "Da", intensity: 0,
+      ...(column === undefined ? {} : { precursor_column: column }) });
+    const name = (value) => ({ column: "Name", operator: "text_eq", value });
+    const requests = [
+      { type: "page", filters: [loss()] },
+      { type: "page", filters: [loss("")], page: 1 },
+      { type: "page", filters: [loss("Other")] },
+      { type: "page", filters: { logic: "and", children: [name("a"), loss()] } },
+      { type: "page", filters: { logic: "or", children: [name("b"), loss()] } },
+      { type: "page", filters: [loss("Unknown")] },
+    ];
+    const result = spawnSync(BACKEND, ["dataset", source], { encoding: "utf8", timeout: 60000,
+      input: requests.map((request) => JSON.stringify(request) + "\n").join("") });
+    const messages = parse(result.stdout);
+    assert.deepEqual(ofType(messages, "dataset-page").map((m) => m.value.rows.map((r) => r.Name)),
+      [["a"], ["a"], ["b", "c"], ["a"], ["a", "b"]]);
+    assert.match(ofType(messages, "filter-error")[0].message, /Unknown/);
+    const skipped = (count, total, column) =>
+      `warning: source.tsv: neutral loss filter: skipped ${count} of ${total} evaluated rows (no positive numeric precursor m/z in ${column})`;
+    // Once for the first two requests; none when AND leaves only row a.
+    assert.deepEqual(result.stderr.split(/\r?\n/).filter((line) => line.startsWith("warning:")),
+      [skipped(2, 4, "PrecursorMZ"), skipped(1, 4, "Other"), skipped(1, 3, "PrecursorMZ")]);
   } finally {
     tmp.cleanup();
   }

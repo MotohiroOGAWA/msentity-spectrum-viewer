@@ -25,9 +25,11 @@ class FilterError : public std::invalid_argument {
 //                                  relative intensity
 //   row_ids                        rows whose row id is listed (resolved SMARTS filters)
 //   smarts                         rejected: the host resolves it to row_ids
-// Conditions on unknown columns or with an empty value are ignored.
+// Conditions on unknown columns or with an empty value are ignored. `warnings`
+// receives a message for each condition that skipped rows without the number it needs.
 MSDataset apply_dataset_view(const MSDataset& dataset, const json& filters, const json& sort,
-                             const json& columns = nullptr);
+                             const json& columns = nullptr,
+                             std::vector<std::string>* warnings = nullptr);
 
 // Decode the similarity viewer's protocol into a library filter.
 msentity::FilterGroup similarity_filter_group(const json& filters);
