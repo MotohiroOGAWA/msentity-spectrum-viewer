@@ -27,7 +27,8 @@
   };
   const comparison = { top: null, bottom: null, topPinned: false, bottomPinned: false };
   let similarityMethod = "dot";
-  // Metadata column holding the precursor m/z; "" detects it from PRECURSOR_COLUMNS.
+  // Default metadata column of the precursor m/z, for spectra that do not name
+  // theirs (payload.precursorColumn); "" detects it from PRECURSOR_COLUMNS.
   let precursorColumn = "";
   const PRECURSOR_COLUMNS = ["PrecursorMZ", "precursor_mz", "PEPMASS", "ParentMZ"];
   // Methods that match precursor-shifted (neutral-loss) peaks and need a precursor m/z on both sides.
@@ -186,14 +187,16 @@
     return Number.isFinite(number) && number > 0 ? Math.min(16384, number) : fallback;
   };
 
-  // Precursor m/z of a spectrum from its precursorColumn metadata (with "",
+  const precursorColumnOf = (payload) => payload?.precursorColumn ?? precursorColumn;
+  // Precursor m/z of a spectrum from its precursorColumnOf metadata (with "",
   // the first of PRECURSOR_COLUMNS that has one), column names compared
   // case-insensitively. The first token of the value counts (MGF "PEPMASS=500.25
   // 1200" is 500.25); null unless it is a positive number.
   const precursorMz = (payload) => {
     const row = payload?.row || {};
     const keys = Object.keys(row);
-    for (const name of precursorColumn ? [precursorColumn] : PRECURSOR_COLUMNS) {
+    const chosen = precursorColumnOf(payload);
+    for (const name of chosen ? [chosen] : PRECURSOR_COLUMNS) {
       const key = name in row ? name : keys.find((column) => column.toLowerCase() === name.toLowerCase());
       const text = key === undefined ? "" : String(row[key] ?? "").trim().split(/[\s,]+/)[0];
       const value = text ? Number(text) : NaN;
@@ -708,7 +711,9 @@
     const methods = SIMILARITY_METHODS;
     const shown = effectiveSimilarityMethod();
     const label = methods.find(([method]) => method === shown)?.[1] || "Dot product";
-    const note = precursorsAvailable() ? "" : `<span class="similarity-note" role="note">No precursor m/z in the ${[comparison.top, comparison.bottom].map(precursorMz).every((value) => value === null) ? "upper and lower spectra" : precursorMz(comparison.top) === null ? "upper spectrum" : "lower spectrum"} (${precursorColumn ? `column: ${esc(precursorColumn)}` : "column: auto-detected"}): Modified dot product and BONANZA are unavailable${PRECURSOR_METHODS.includes(similarityMethod) ? "; showing the dot product" : ""}.</span>`;
+    const missingColumns = [...new Set([comparison.top, comparison.bottom].filter((payload) => precursorMz(payload) === null)
+      .map((payload) => precursorColumnOf(payload) || "auto-detected"))].join(", ");
+    const note = precursorsAvailable() ? "" : `<span class="similarity-note" role="note">No precursor m/z in the ${[comparison.top, comparison.bottom].map(precursorMz).every((value) => value === null) ? "upper and lower spectra" : precursorMz(comparison.top) === null ? "upper spectrum" : "lower spectrum"} (column: ${esc(missingColumns)}): Modified dot product and BONANZA are unavailable${PRECURSOR_METHODS.includes(similarityMethod) ? "; showing the dot product" : ""}.</span>`;
     return `<details id="similarity-settings" class="similarity-row" ${similaritySettingsOpen ? "open" : ""}>
       <summary title="Show or hide the similarity settings"><span class="similarity-label">${esc(label)}</span><output>${Number(similarity?.score || 0).toFixed(4)}</output><span>${similarity?.matched || 0} matched peaks</span></summary>
       <div class="similarity-settings">

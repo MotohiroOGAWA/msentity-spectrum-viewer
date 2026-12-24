@@ -79,4 +79,4 @@ function tempDir() {
 
 const ofType = (messages, type) => messages.filter((message) => message.type === type);
 
-module.exports = { ROOT, BACKEND, skip, runBackend, interactive, tempDir, ofType };
+module.exports = { ROOT, BACKEND, skip, runBackend, interactive, tempDir, ofType, parse };

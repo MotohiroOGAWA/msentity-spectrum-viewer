@@ -45,7 +45,8 @@ test("chemistry capabilities control Structure and SMARTS UI", () => {
 
   send({ type: "capabilities", chemistry: { backend: "rdkit", smarts_filter: true, structure_render: true } });
   assert.ok(app.innerHTML.indexOf("Spectrum</th>") < app.innerHTML.indexOf("Structure</th>"));
-  assert.ok(app.innerHTML.indexOf("Structure</th>") < app.innerHTML.indexOf(">Name<"));
+  const header = app.innerHTML.slice(app.innerHTML.indexOf("<thead>"));
+  assert.ok(header.indexOf("Structure</th>") < header.indexOf(">Name<"));
   assert.match(app.innerHTML, /class="structure-button"[^>]*>[\s\S]*?<svg viewBox="0 0 28 24"/);
   assert.match(app.innerHTML, /M14 3 21\.8 7\.5v9L14 21l-7\.8-4\.5v-9Z/);
   const nodes = app.innerHTML.match(/class="structure-nodes">([\s\S]*?)<\/g>/)[1];

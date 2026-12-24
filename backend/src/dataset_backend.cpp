@@ -211,6 +211,7 @@ class DatasetBackend {
   std::vector<std::string> order_;
   std::map<std::string, Entry> entries_;
   std::set<std::string> used_ids_;
+  std::map<std::string, std::vector<std::string>> logged_warnings_;  // by dataset id
   std::string structure_column_ = "SMILES";
   bool show_structure_column_ = true;
 
@@ -269,13 +270,27 @@ class DatasetBackend {
             {"all_columns", source.dataset.columns()}};
   }
 
+  // The dataset table view of a request. Rows a filter skipped because a value
+  // is not a number are reported on stderr (the host's log), once per filter
+  // result rather than for every page of it.
+  MSDataset filtered_view(const std::string& id, const Entry& source, const json& request, const json& sort,
+                          const json& columns = nullptr) {
+    std::vector<std::string> warnings;
+    MSDataset view = apply_dataset_view(source.dataset, request.value("filters", json()), sort, columns, &warnings);
+    auto& logged = logged_warnings_[id];
+    if (warnings != logged) {
+      for (const auto& warning : warnings) std::cerr << "warning: " << source.name << ": " << warning << std::endl;
+      logged = std::move(warnings);
+    }
+    return view;
+  }
+
   // Emits dataset-page, or filter-error when a filter is invalid.
   void send_page(const std::string& id, const json& request, int64_t page) {
     Entry& source = entry(id);
     MSDataset view;
     try {
-      view = apply_dataset_view(source.dataset, request.value("filters", json()),
-                                request.value("sort", json()));
+      view = filtered_view(id, source, request, request.value("sort", json()));
     } catch (const std::invalid_argument& error) {  // FilterError, bad values
       emit({{"type", "filter-error"}, {"message", error.what()}});
       return;
@@ -664,7 +679,7 @@ class DatasetBackend {
     try {
       const Entry& source = entry(id);
       const auto column = request.at("column").get<std::string>();
-      auto view = apply_dataset_view(source.dataset, request.value("filters", json()), json());
+      auto view = filtered_view(id, source, request, json());
       if (!view.has_column(column)) throw msentity::KeyError("Unknown column: " + column);
 
       // Serialized JSON keys preserve the type and exact value, including null.
@@ -692,7 +707,7 @@ class DatasetBackend {
                   {"dataset_id", id}};
     try {
       const Entry& source = entry(id);
-      MSDataset view = apply_dataset_view(source.dataset, request.value("filters", json()), json());
+      MSDataset view = filtered_view(id, source, request, json());
       std::string column = json_text(request.value("column", json()));
       if (request.value("detect_smiles", false)) {
         auto smiles = detect_smiles_column(view.columns(), structure_column_);
@@ -717,9 +732,8 @@ class DatasetBackend {
     fs::path output = resolve(json_text(request.value("path", json(""))));
     emit({{"type", "export-start"}, {"path", utf8(output)}});
     try {
-      MSDataset view = apply_dataset_view(source.dataset, request.value("filters", json()),
-                                          request.value("sort", json()),
-                                          request.value("columns", json()));
+      MSDataset view = filtered_view(id, source, request, request.value("sort", json()),
+                                     request.value("columns", json()));
       std::string type = request.contains("file_type") && request["file_type"].is_string()
                              ? fold_case(request["file_type"].get<std::string>())
                              : lower_extension(output);

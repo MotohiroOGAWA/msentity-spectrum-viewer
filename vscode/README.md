@@ -51,6 +51,14 @@ precursor m/z** and **Include matched spectra and metadata** checked.
 - Full-dataset, multi-condition filtering (text/number `=`, text `!=`, `contains`, `>`, `>=`, `<`, `<=`,
   peaks within an m/z tolerance, neutral losses) and prioritized multi-column sorting
 - In **Filter**, use the save and open-folder icons to reuse conditions and groups.
+- Conditions of a group are evaluated in order on the rows still undecided (**AND**: those
+  that matched so far, **OR**: those that did not), so put cheap or selective conditions first.
+  Rows without the number a condition needs, such as the precursor m/z of a neutral loss,
+  do not match; the log (**MS Entity: Show Spectrum Viewer Logs**) tells how many were skipped.
+- **Precursor m/z** in the toolbar (or **Use as precursor m/z** in the menu of a column header)
+  selects the precursor m/z column of the dataset, for neutral loss filters, spectra opened
+  from then on, and **Calculate similarity**. It applies until the viewer is closed;
+  `msentitySpectrumViewer.spectrumComparison.precursorColumn` sets the default.
   Hover over each icon to see **Save filters as JSON** or **Load filters from JSON**.
   Loading a file replaces the conditions and applies them to the active dataset.
 - Edit dataset description, attributes, tags, metadata cells, and peak annotations; add columns
@@ -165,6 +173,7 @@ to the editable **Exponent** before scoring (0.5 = square root; initially
 `msentitySpectrumViewer.similarity.intensityExponent`). Modified dot
 product and BONANZA also consider precursor-mass-shifted neutral-loss matches,
 so they need a precursor m/z on both spectra: it is read from the
+**Precursor m/z** column selected in the Dataset Viewer toolbar, by default the
 `msentitySpectrumViewer.spectrumComparison.precursorColumn` metadata column
 (empty by default, which detects it automatically: the first of `PrecursorMZ`, `precursor_mz`, `PEPMASS`, and
 `ParentMZ` with a positive number; names are case-insensitive). When either
@@ -414,7 +423,7 @@ discards assignments that have not been exported.
 - `msentitySpectrumViewer.spectrumComparison.method` (`dot`, `reverse`,
   `modified`, `bonanza`, `entropy`, `unweighted_entropy`), `toleranceUnit` (`Da or ppm`, `Da`, or `ppm`),
   `toleranceDa` (`0.01`), `tolerancePpm` (`10`), and `precursorColumn`
-  (empty to detect automatically, or the metadata column of the precursor m/z): initial score settings when two spectra
+  (empty to detect automatically, or the default metadata column of the precursor m/z, which the toolbar can change per dataset): initial score settings when two spectra
   are compared. `toleranceUnit`, `toleranceDa`, and `tolerancePpm` are also
   the initial m/z tolerance of **Calculate similarity**, and `precursorColumn`
   its precursor m/z column for modified cosine and BONANZA.

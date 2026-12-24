@@ -131,12 +131,17 @@ sort last in either direction. Omitting `mode` preserves type-based sorting.
 | `text_eq`, `!=`, `contains` | `column`, `value` | the cell's text, case-insensitive |
 | `numeric_eq`, `>`, `>=`, `<`, `<=` | `column`, `value` | numbers and numeric text; other cells never match |
 | `spectrum_peak` | `mz`, `tolerance`, `tolerance_unit` (`Da`/`ppm`), `intensity` (0–1, relative to the base peak) | a peak within the tolerance |
-| `neutral_loss` | as above, plus `precursor_column` (default `PrecursorMZ`) | a peak with precursor − m/z within the tolerance |
+| `neutral_loss` | as above, plus `precursor_column` (`""`, the default, detects PrecursorMZ, precursor_mz, PEPMASS, or ParentMZ) | a peak with precursor − m/z within the tolerance; rows without a numeric precursor never match |
 | `smarts` | `column`, `value` (pattern) | rows whose structure matches the SMARTS pattern |
 | `smarts_not_match` | `column`, `value` (pattern) | rows without a match, including missing and invalid SMILES |
 | `row_ids` | `row_ids` | the listed spectra |
 
 Conditions on unknown columns, or with an empty value, are ignored.
+
+The children of a group are evaluated in order, each only on the rows still
+undecided (AND: matched so far, OR: not matched yet). When a condition skips
+rows because a value is missing or not a number, the backend writes a
+`warning: <dataset>: ...` line to stderr, which hosts show in their log.
 
 `reload` may include `load_options`. A file entry is reread with those options;
 omitting them retains its previous options. A memory-only merged entry rebuilds
